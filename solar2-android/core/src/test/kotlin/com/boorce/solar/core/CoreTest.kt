@@ -141,11 +141,12 @@ class ChartsTest {
     }
 
     @Test
-    fun `colonnes mensuelles`() {
-        val days = listOf(DayTotal("2026-01-02", 1.0), DayTotal("2026-01-30", 2.5), DayTotal("2026-02-01", 4.0))
-        val bars = monthlyBars(days)
-        assertEquals(listOf(3.5, 4.0), bars.map { it.value })
-        assertEquals(listOf("janv", "févr"), bars.map { it.label })
+    fun `colonnes mensuelles - un mois vide vaut zero`() {
+        val days = listOf(DayTotal("2026-01-02", 1.0), DayTotal("2026-01-30", 2.5), DayTotal("2026-03-01", 4.0))
+        val bars = monthlyBars(java.time.YearMonth.of(2026, 1), java.time.YearMonth.of(2026, 3), days)
+        assertEquals(listOf(3.5, 0.0, 4.0), bars.map { it.value })
+        assertEquals(listOf("janv", "févr", "mars"), bars.map { it.label })
+        assertEquals(LocalDate.of(2026, 2, 1), bars[1].start)
     }
 
     @Test
@@ -357,7 +358,7 @@ class RepositoryTest {
         val d2 = repo.today().minusDays(1).toString()
         val json = """{"tz":"Europe/Paris","from":"$d1","to":"$d2","days":[{"date":"$d1","energy_kwh":3.91,"peak_w":1381},{"date":"$d2","energy_kwh":3.56,"peak_w":1212}]}"""
         dispatcher(mapOf("/api/v1/days" to (200 to json)))
-        val h = repo.history(HistoryRange.D30).getOrThrow()
+        val h = repo.history(HistoryQuery(HistoryRange.D30)).getOrThrow()
         assertEquals(30, h.bars.size)
         assertFalse(h.monthly)
         assertEquals(3.91 + 3.56, h.totalKwh, 1e-9)
@@ -365,12 +366,15 @@ class RepositoryTest {
     }
 
     @Test
-    fun `historique 12 mois - regroupe par mois`() = runBlocking {
-        dispatcher(mapOf("/api/v1/days" to (200 to DAYS_JSON)))
-        val h = repo.history(HistoryRange.Y1).getOrThrow()
+    fun `historique 12 mois - douze colonnes calendaires`() = runBlocking {
+        val d = repo.today().withDayOfMonth(1).toString()
+        val json = """{"tz":"Europe/Paris","from":"$d","to":"$d","days":[{"date":"$d","energy_kwh":3.91,"peak_w":1}]}"""
+        dispatcher(mapOf("/api/v1/days" to (200 to json)))
+        val h = repo.history(HistoryQuery(HistoryRange.Y1)).getOrThrow()
         assertTrue(h.monthly)
-        assertEquals(1, h.bars.size)
-        assertEquals(7.47, h.bars[0].value, 1e-9)
+        assertEquals(12, h.bars.size)
+        assertEquals(3.91, h.bars.last().value, 1e-9)
+        assertEquals(3.91, h.totalKwh, 1e-9)
     }
 
     @Test
@@ -378,5 +382,58 @@ class RepositoryTest {
         dispatcher(mapOf("/api/v1/day" to (200 to DAY_JSON.replace("Europe/Paris", "America/Martinique"))))
         repo.day(null).getOrThrow()
         assertEquals(ZoneId.of("America/Martinique"), repo.zone)
+    }
+}
+
+class HistoryQueryTest {
+    private val today = LocalDate.of(2026, 12, 2)
+    private fun d(s: String) = LocalDate.parse(s)
+    private fun m(s: String) = java.time.YearMonth.parse(s)
+
+    @Test
+    fun `30 jours - decalage d'un jour et pas dans le futur`() {
+        val q = HistoryQuery(HistoryRange.D30)
+        assertEquals(d("2026-11-03") to today, q.bounds(today))
+        assertFalse(q.canGoForward(today))
+        val back = q.shifted(-1, today)
+        assertEquals(d("2026-11-02") to d("2026-12-01"), back.bounds(today))
+        assertTrue(back.canGoForward(today))
+        assertNull(back.shifted(1, today).end) // revenu à la période actuelle
+        assertNull(q.shifted(1, today).end)
+    }
+
+    @Test
+    fun `12 mois - decalage d'un mois calendaire`() {
+        val q = HistoryQuery(HistoryRange.Y1)
+        assertTrue(q.monthly)
+        assertEquals(d("2026-01-01") to today, q.bounds(today))
+        val back = q.shifted(-1, today)
+        assertEquals(d("2025-12-01") to d("2026-11-30"), back.bounds(today))
+        assertNull(back.shifted(1, today).end)
+    }
+
+    @Test
+    fun `zoom sur un mois`() {
+        val q = HistoryQuery(HistoryRange.Y1, month = m("2026-02"))
+        assertFalse(q.monthly)
+        assertEquals(d("2026-02-01") to d("2026-02-28"), q.bounds(today))
+        assertEquals(d("2026-03-01") to d("2026-03-31"), q.shifted(1, today).bounds(today))
+        val now = q.current(today)
+        assertEquals(d("2026-12-01") to today, now.bounds(today)) // mois en cours tronqué à aujourd'hui
+        assertFalse(now.canGoForward(today))
+        assertEquals(m("2026-12"), now.shifted(1, today).month)
+    }
+
+    @Test
+    fun `borne basse de l'API`() {
+        assertFalse(HistoryQuery(HistoryRange.D30, end = d("2000-01-30")).canGoBack(today))
+        assertTrue(HistoryQuery(HistoryRange.D30, end = d("2000-01-31")).canGoBack(today))
+    }
+
+    @Test
+    fun libelles() {
+        assertEquals("03/11 – 02/12/2026", HistoryQuery(HistoryRange.D30).label(today))
+        assertEquals("janv 2026 – déc 2026", HistoryQuery(HistoryRange.Y1).label(today))
+        assertEquals("juillet 2026", HistoryQuery(HistoryRange.Y1, month = m("2026-07")).label(today))
     }
 }

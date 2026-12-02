@@ -4,6 +4,10 @@ Client de l'API `solar2` (voir `../solar2`). Mêmes écrans que le site web : pu
 énergie du jour, pic, hauteur du soleil, courbe de puissance d'un jour (toucher/glisser pour lire
 une valeur), historique 30 jours / 90 jours / 12 mois, tableaux de données, thème clair/sombre.
 
+**Historique** : toucher une colonne « zoome » (12 mois → jours du mois → courbe du jour) ; glisser
+ou appuyer longuement lit les valeurs. Les flèches décalent la fenêtre d'un jour (vues 30/90 jours) ou
+d'un mois calendaire (vues 12 mois et mois). Le geste retour du téléphone remonte d'un niveau.
+
 Au premier lancement, l'application demande l'adresse du serveur (par exemple `solar.exemple.fr`),
 la vérifie (`/api/v1/health`) puis la mémorise. Les connexions non chiffrées sont refusées : le
 serveur doit être en **HTTPS**. L'application est en lecture seule et ne stocke aucun identifiant.

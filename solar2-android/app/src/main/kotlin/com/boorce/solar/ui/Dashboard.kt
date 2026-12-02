@@ -1,6 +1,7 @@
 package com.boorce.solar.ui
 
 import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -76,6 +79,8 @@ fun DashboardScreen(vm: SolarViewModel, state: UiState) {
             }
         }
     }
+
+    BackHandler(enabled = state.canGoBack) { vm.back() } // geste / bouton retour du téléphone
 
     var showSettings by remember { mutableStateOf(false) }
     val kpis = state.kpis
@@ -207,6 +212,9 @@ private fun LazyListScope.dayItems(vm: SolarViewModel, state: UiState) {
         SectionCard {
             val context = LocalContext.current
             val shown = state.date ?: LocalDate.now(state.zone)
+            if (state.dayFromHistory) {
+                TextButton(onClick = vm::back) { Text("‹ Retour à l'historique") }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { vm.shiftDay(-1) }) { Text("‹") }
                 OutlinedButton(
@@ -258,12 +266,38 @@ private fun LazyListScope.historyItems(vm: SolarViewModel, state: UiState) {
         SectionCard {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HistoryRange.entries.forEach { r ->
-                    FilterChip(selected = state.range == r, onClick = { vm.selectRange(r) }, label = { Text(r.label) })
+                    FilterChip(selected = state.query.range == r, onClick = { vm.selectRange(r) }, label = { Text(r.label) })
                 }
+            }
+            val query = state.query
+            val today = LocalDate.now(state.zone)
+            if (query.month != null) {
+                TextButton(onClick = vm::back) { Text("‹ Retour aux 12 mois") }
+            }
+            val unit = if (query.monthly || query.month != null) "Mois" else "Jour"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.shiftHistory(-1) },
+                    enabled = query.canGoBack(today),
+                    modifier = Modifier.semantics { contentDescription = "$unit précédent" },
+                ) { Text("‹") }
+                Text(query.label(today), textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = { vm.shiftHistory(1) },
+                    enabled = query.canGoForward(today),
+                    modifier = Modifier.semantics { contentDescription = "$unit suivant" },
+                ) { Text("›") }
+            }
+            if (query.canGoForward(today)) {
+                TextButton(onClick = vm::currentPeriod) { Text("Période actuelle") }
             }
             val h = state.history
             Text(
-                "Énergie produite par " + if (state.range == HistoryRange.Y1) "mois" else "jour",
+                "Énergie produite par " + if (query.monthly) "mois" else "jour",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 12.dp),
@@ -275,7 +309,13 @@ private fun LazyListScope.historyItems(vm: SolarViewModel, state: UiState) {
             )
             if (state.historyLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
             if (h != null) {
-                BarChart(h.bars)
+                BarChart(h.bars, onOpen = vm::openBar)
+                Text(
+                    "Touchez une colonne pour " + (if (h.monthly) "voir les jours du mois." else "voir la courbe du jour.") +
+                        " Glissez pour lire les valeurs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (h.monthly) {
                     DataTable(listOf("Mois", "Énergie (kWh)"), h.bars.map { listOf(it.full, Fmt.num(it.value, 1)) })
                 } else {

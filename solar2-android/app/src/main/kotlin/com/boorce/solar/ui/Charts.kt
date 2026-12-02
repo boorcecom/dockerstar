@@ -1,6 +1,8 @@
 package com.boorce.solar.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -223,7 +225,7 @@ fun DayChart(day: DayResponse, zone: ZoneId, modifier: Modifier = Modifier) {
 /* ---------- colonnes d'énergie (jours ou mois) ---------- */
 
 @Composable
-fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier) {
+fun BarChart(bars: List<Bar>, onOpen: (Bar) -> Unit, modifier: Modifier = Modifier) {
     if (bars.isEmpty()) {
         EmptyChart("Aucune donnée sur cette période.")
         return
@@ -241,16 +243,22 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(ChartHeight)
             .semantics { contentDescription = description }
+            // appui : « zoom » sur la colonne ; glissement horizontal ou appui long : lecture des valeurs.
+            // Le défilement vertical de la page reste libre.
+            .pointerInput(bars, onOpen) {
+                fun indexAt(x: Float): Int {
+                    val p = plotFor(Size(size.width.toFloat(), size.height.toFloat()))
+                    return floor((x - p.l) / (p.iw / bars.size)).toInt().coerceIn(0, bars.size - 1)
+                }
+                detectTapGestures(
+                    onTap = { onOpen(bars[indexAt(it.x)]) },
+                    onLongPress = { sel = indexAt(it.x) },
+                )
+            }
             .pointerInput(bars) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull() ?: continue
-                        if (change.pressed) {
-                            val p = plotFor(Size(size.width.toFloat(), size.height.toFloat()))
-                            val slot = p.iw / bars.size
-                            sel = floor((change.position.x - p.l) / slot).toInt().coerceIn(0, bars.size - 1)
-                        }
-                    }
+                detectHorizontalDragGestures { change, _ ->
+                    val p = plotFor(Size(size.width.toFloat(), size.height.toFloat()))
+                    sel = floor((change.position.x - p.l) / (p.iw / bars.size)).toInt().coerceIn(0, bars.size - 1)
                 }
             },
     ) {

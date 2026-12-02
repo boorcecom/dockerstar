@@ -3,6 +3,7 @@ package com.boorce.solar.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 enum class HistoryRange(val days: Int, val label: String) {
@@ -48,14 +49,13 @@ class SolarRepository(private val api: SolarApi) {
         api.day(date)?.also { learn(it.tz) }
     }
 
-    suspend fun history(range: HistoryRange): Result<History> = runCatching {
-        val to = today()
-        val from = to.minusDays(range.days - 1L)
+    suspend fun history(query: HistoryQuery): Result<History> = runCatching {
+        val (from, to) = query.bounds(today())
         val resp = api.days(from, to)
         resp?.let { learn(it.tz) }
         val days = resp?.days.orEmpty()
-        val monthly = range == HistoryRange.Y1
-        val bars = if (monthly) monthlyBars(days) else dailyBars(from, to, days)
+        val monthly = query.monthly
+        val bars = if (monthly) monthlyBars(YearMonth.from(from), YearMonth.from(to), days) else dailyBars(from, to, days)
         History(bars = bars, totalKwh = bars.sumOf { it.value }, monthly = monthly, rows = days.asReversed())
     }
 }

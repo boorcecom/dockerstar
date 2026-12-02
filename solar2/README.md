@@ -36,6 +36,15 @@ jour passé, 5 min pour les cumuls), limitation de débit par IP, erreurs géné
 
 Paramètres d'URL du site : `/?date=2025-06-21`, `/?view=history&range=90`.
 
+## Navigation dans l'historique (site et application Android)
+
+- **Zoom** : toucher ou cliquer une colonne. Vue 12 mois → jours du mois ; vue 30/90 jours ou mois →
+  courbe du jour. « Retour » (ou le geste retour) remonte d'un niveau. Au clavier : flèches puis Entrée.
+- **Décalage** : les flèches ‹ › déplacent la fenêtre d'**un jour** (30 et 90 jours) ou d'**un mois**
+  (12 mois et vue d'un mois) ; « Période actuelle » revient à aujourd'hui.
+- La vue 12 mois couvre 12 **mois calendaires** (le mois en cours est partiel) : son total peut différer
+  du cumul « 12 mois » en bas de page, calculé sur 365 jours glissants.
+
 ## Configuration
 
 Voir `.env.example`. Points importants :

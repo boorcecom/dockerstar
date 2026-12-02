@@ -1,6 +1,6 @@
 // Service worker : réseau d'abord (données et code toujours à jour), cache en secours
 // pour pouvoir ouvrir l'application et voir les dernières données hors ligne.
-const CACHE = 'solar2-v1';
+const CACHE = 'solar2-v2';
 const SHELL = ['/', '/style.css', '/app.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

@@ -60,7 +60,14 @@ fun segments(points: List<Point>, maxGapSeconds: Long = 1200): List<List<Point>>
 }
 
 /** Une colonne de l'histogramme d'énergie. */
-data class Bar(val value: Double, val label: String, val full: String, val extra: String? = null)
+data class Bar(
+    val value: Double,
+    val label: String,
+    val full: String,
+    val extra: String? = null,
+    /** Jour représenté, ou premier jour du mois : la cible d'un « zoom ». */
+    val start: LocalDate? = null,
+)
 
 /** Une colonne par jour de [from] à [to] inclus ; un jour sans mesure vaut 0. */
 fun dailyBars(from: LocalDate, to: LocalDate, days: List<DayTotal>): List<Bar> {
@@ -74,19 +81,29 @@ fun dailyBars(from: LocalDate, to: LocalDate, days: List<DayTotal>): List<Bar> {
             label = Fmt.dateShort(d),
             full = Fmt.dateLong(d),
             extra = e?.let { "pic " + Fmt.power(it.peakW) } ?: "pas de mesure",
+            start = d,
         )
         d = d.plusDays(1)
     }
     return out
 }
 
-/** Une colonne par mois (somme de l'énergie quotidienne), dans l'ordre chronologique. */
-fun monthlyBars(days: List<DayTotal>): List<Bar> =
-    days.groupBy { YearMonth.parse(it.date.take(7)) }
-        .toSortedMap()
-        .map { (m, list) ->
-            Bar(value = list.sumOf { it.energyKwh }, label = Fmt.monthShort(m), full = Fmt.monthLong(m))
-        }
+/** Une colonne par mois de [first] à [last] inclus (somme de l'énergie quotidienne) ; un mois vide vaut 0. */
+fun monthlyBars(first: YearMonth, last: YearMonth, days: List<DayTotal>): List<Bar> {
+    val byMonth = days.groupBy { YearMonth.parse(it.date.take(7)) }
+    val out = ArrayList<Bar>()
+    var m = first
+    while (!m.isAfter(last)) {
+        out += Bar(
+            value = byMonth[m]?.sumOf { it.energyKwh } ?: 0.0,
+            label = Fmt.monthShort(m),
+            full = Fmt.monthLong(m),
+            start = m.atDay(1),
+        )
+        m = m.plusMonths(1)
+    }
+    return out
+}
 
 /** Avertissement si l'onduleur devrait produire (soleil levé) mais que la dernière mesure est ancienne. */
 fun staleWarning(c: Current, maxAgeSeconds: Long = 1800): String? =

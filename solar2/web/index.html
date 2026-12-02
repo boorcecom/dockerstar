@@ -34,6 +34,7 @@
     </div>
 
     <section id="view-day" role="tabpanel" aria-labelledby="tab-day" class="card">
+      <button class="btn back" id="day-back" hidden>‹ Retour à l'historique</button>
       <div class="controls">
         <button class="icon-btn" id="day-prev" aria-label="Jour précédent">‹</button>
         <input type="date" id="day-input" aria-label="Choisir un jour" min="2000-01-01">
@@ -52,9 +53,17 @@
         <button class="btn" data-range="90" aria-pressed="false">90 jours</button>
         <button class="btn" data-range="365" aria-pressed="false">12 mois</button>
       </div>
+      <button class="btn back" id="hist-back" hidden>‹ Retour aux 12 mois</button>
+      <div class="controls">
+        <button class="icon-btn" id="hist-prev">‹</button>
+        <span class="period" id="hist-period" aria-live="polite"></span>
+        <button class="icon-btn" id="hist-next">›</button>
+        <button class="btn" id="hist-now" hidden>Période actuelle</button>
+      </div>
       <h2 class="chart-title" id="hist-title">Énergie produite</h2>
       <p class="muted chart-sub" id="hist-sub">&nbsp;</p>
       <div class="chart" id="chart-hist"></div>
+      <p class="muted" id="hist-hint"></p>
       <details class="table-view" id="table-hist"><summary>Voir les données (tableau)</summary><div class="table-wrap"></div></details>
     </section>
   </main>

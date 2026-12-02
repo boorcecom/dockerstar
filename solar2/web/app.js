@@ -12,7 +12,9 @@
   const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   let TZ = 'Europe/Paris';
-  const state = { view: 'day', date: null, range: 30 };
+  // end : dernier jour de la fenêtre d'historique (null = période actuelle) ;
+  // month : « AAAA-MM » quand on a zoomé sur un mois ; fromHistory : jour ouvert depuis une colonne.
+  const state = { view: 'day', date: null, range: 30, end: null, month: null, fromHistory: false, depth: 0 };
 
   /* ---------- utilitaires ---------- */
 
@@ -47,6 +49,60 @@
   function fmtDateLong(str) {
     return new Date(str + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   }
+  const monthOf = (str) => str.slice(0, 7);
+  function addMonths(ym, n) {
+    const d = new Date(ym + '-15T12:00:00Z');
+    d.setUTCMonth(d.getUTCMonth() + n);
+    return d.toISOString().slice(0, 7);
+  }
+  const lastDay = (ym) => addDays(addMonths(ym, 1) + '-01', -1);
+  const fmtMonth = (ym, style) => new Date(ym + '-15T12:00:00Z')
+    .toLocaleDateString('fr-FR', { month: style, year: style === 'long' ? 'numeric' : undefined, timeZone: 'UTC' })
+    .replace('.', '');
+  const shortDate = (str) => str.slice(8) + '/' + str.slice(5, 7);
+
+  /* ---------- fenêtre de l'historique (même logique que HistoryQuery côté Android) ---------- */
+
+  const isMonthly = (q) => q.range === 365 && !q.month;
+
+  function histBounds(q) {
+    const today = todayStr();
+    const cap = (d) => (d > today ? today : d);
+    if (q.month) return [q.month + '-01', cap(lastDay(q.month))];
+    if (q.range === 365) { // 12 mois calendaires
+      const last = monthOf(q.end || today);
+      return [addMonths(last, -11) + '-01', cap(lastDay(last))];
+    }
+    const to = q.end || today;
+    return [addDays(to, -(q.range - 1)), to];
+  }
+
+  // Un cran : un mois (vues 12 mois et mois), sinon un jour ; jamais au-delà de la période actuelle.
+  function shifted(q, delta) {
+    const today = todayStr();
+    const current = monthOf(today);
+    if (q.month) {
+      const m = addMonths(q.month, delta);
+      return { ...q, month: m > current ? current : m };
+    }
+    if (q.range === 365) {
+      const m = addMonths(monthOf(q.end || today), delta);
+      return { ...q, end: m < current ? lastDay(m) : null };
+    }
+    const d = addDays(q.end || today, delta);
+    return { ...q, end: d < today ? d : null };
+  }
+
+  const canForward = (q) => (q.month ? q.month < monthOf(todayStr()) : q.end !== null);
+  const canBackward = (q) => histBounds(shifted(q, -1))[0] >= '2000-01-01'; // borne basse de l'API
+
+  function periodLabel(q) {
+    if (q.month) return fmtMonth(q.month, 'long');
+    const [from, to] = histBounds(q);
+    if (q.range === 365) return `${fmtMonth(monthOf(from), 'short')} ${from.slice(0, 4)} – ${fmtMonth(monthOf(to), 'short')} ${to.slice(0, 4)}`;
+    return `${shortDate(from)} – ${shortDate(to)}/${to.slice(0, 4)}`;
+  }
+
   function fmtAgo(sec) {
     if (sec < 90) return "à l'instant";
     if (sec >= 86400) return 'il y a ' + Math.floor(sec / 86400) + ' j';
@@ -105,7 +161,7 @@
     tip.style.left = Math.max(0, left) + 'px';
   }
 
-  function attachPointer(svg, hit, count, m, f, show, hide) {
+  function attachPointer(svg, hit, count, m, f, show, hide, activate) {
     // Un seul écouteur : le pointeur trouve la position X la plus proche (jamais besoin de viser la marque).
     const idxAt = (clientX) => {
       const rect = svg.getBoundingClientRect();
@@ -117,10 +173,15 @@
     let cur = -1;
     svg.addEventListener('focus', () => { if (cur < 0) cur = count - 1; show(cur); });
     svg.addEventListener('blur', hide);
+    if (activate) {
+      // clic ou appui bref (un défilement ou un glissement ne déclenche pas « click »)
+      svg.addEventListener('click', (e) => { const i = idxAt(e.clientX); if (i !== null) activate(i); });
+    }
     svg.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft') cur = Math.max(0, (cur < 0 ? count : cur) - 1);
       else if (e.key === 'ArrowRight') cur = Math.min(count - 1, cur + 1);
       else if (e.key === 'Escape') { hide(); return; }
+      else if (activate && cur >= 0 && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); activate(cur); return; }
       else return;
       e.preventDefault();
       show(cur);
@@ -210,7 +271,7 @@
 
   /* ---------- colonnes d'énergie (jours ou mois) ---------- */
 
-  function drawBars(box, bars, unitLabel) {
+  function drawBars(box, bars, unitLabel, onOpen) {
     box.replaceChildren();
     if (!bars.length) {
       box.append(h('p', { class: 'empty' }, 'Aucune donnée sur cette période.'));
@@ -250,8 +311,9 @@
       'text-anchor': bx > f.W - 40 ? 'end' : bx < m.l + 30 ? 'start' : 'middle' }, nf1.format(bars[best].value)));
 
     const tip = h('div', { class: 'tooltip', hidden: '' });
+    svg.classList.add('zoomable');
     box.append(svg, tip);
-    svg.setAttribute('aria-label', `Énergie produite en ${unitLabel}, ${bars.length} colonnes. Meilleure : ${bars[best].full}, ${nf1.format(bars[best].value)} kWh. Flèches pour parcourir.`);
+    svg.setAttribute('aria-label', `Énergie produite en ${unitLabel}, ${bars.length} colonnes. Meilleure : ${bars[best].full}, ${nf1.format(bars[best].value)} kWh. Flèches pour parcourir, Entrée pour ouvrir.`);
 
     let active = -1;
     const clear = () => { if (active >= 0 && rects[active]) rects[active].classList.remove('active'); active = -1; };
@@ -267,7 +329,8 @@
         tip.hidden = false;
         placeTooltip(box, tip, m.l + i * slot + slot / 2);
       },
-      () => { clear(); tip.hidden = true; });
+      () => { clear(); tip.hidden = true; },
+      (i) => onOpen(bars[i]));
   }
 
   /* ---------- tableaux (accès sans survol) ---------- */
@@ -337,6 +400,7 @@
     const date = state.date || todayStr();
     $('#day-input').value = date;
     $('#day-next').disabled = date >= todayStr();
+    $('#day-back').hidden = !state.fromHistory;
     box.classList.add('loading');
     try {
       const data = await api('day?date=' + date);
@@ -360,52 +424,59 @@
   }
 
   let histSeq = 0;
+  let histKind = '';
   async function loadHistory() {
     const box = $('#chart-hist');
     const seq = ++histSeq;
-    const to = todayStr();
-    const from = addDays(to, -(state.range - 1));
+    const q = { range: state.range, end: state.end, month: state.month };
+    const [from, to] = histBounds(q);
+    const monthly = isMonthly(q);
+    const unit = monthly || q.month ? 'Mois' : 'Jour';
+    $('#hist-back').hidden = !q.month;
+    $('#hist-period').textContent = periodLabel(q);
+    $('#hist-prev').disabled = !canBackward(q);
+    $('#hist-next').disabled = !canForward(q);
+    $('#hist-now').hidden = !canForward(q);
+    $('#hist-prev').setAttribute('aria-label', unit + ' précédent');
+    $('#hist-next').setAttribute('aria-label', unit + ' suivant');
+    $('#hist-title').textContent = 'Énergie produite par ' + (monthly ? 'mois' : 'jour');
+    $('#hist-hint').textContent = 'Cliquez ou appuyez sur une colonne pour ' + (monthly ? 'voir les jours du mois.' : 'voir la courbe du jour.');
+    // changer de type de vue efface l'ancien graphique ; un simple décalage le garde pendant le chargement
+    const kind = `${q.range}:${q.month ? 'm' : ''}`;
+    if (kind !== histKind) { box.replaceChildren(); $('#hist-sub').textContent = '\u00a0'; histKind = kind; }
     box.classList.add('loading');
     try {
       const data = await api(`days?from=${from}&to=${to}`);
       if (seq !== histSeq) return;
       const days = data ? data.days : [];
-      let bars, unit, rows, headers;
-      if (state.range > 90) {
-        // 12 mois : regroupement par mois
+      const bars = [];
+      let rows, headers;
+      if (monthly) {
         const byMonth = new Map();
-        for (const d of days) byMonth.set(d.date.slice(0, 7), (byMonth.get(d.date.slice(0, 7)) || 0) + d.energy_kwh);
-        bars = [...byMonth].map(([k, v]) => {
-          const dt = new Date(k + '-15T12:00:00Z');
-          return {
-            value: v,
-            label: dt.toLocaleDateString('fr-FR', { month: 'short', timeZone: 'UTC' }).replace('.', ''),
-            full: dt.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
-          };
-        });
-        unit = 'mois';
+        for (const d of days) byMonth.set(monthOf(d.date), (byMonth.get(monthOf(d.date)) || 0) + d.energy_kwh);
+        for (let m = monthOf(from); m <= monthOf(to); m = addMonths(m, 1)) {
+          bars.push({ value: byMonth.get(m) || 0, label: fmtMonth(m, 'short'), full: fmtMonth(m, 'long'), start: m + '-01' });
+        }
         headers = ['Mois', 'Énergie (kWh)'];
         rows = bars.map((b) => [b.full, nf1.format(b.value)]);
       } else {
         const byDate = new Map(days.map((d) => [d.date, d]));
-        bars = [];
         for (let d = from; d <= to; d = addDays(d, 1)) {
           const e = byDate.get(d);
           bars.push({
             value: e ? e.energy_kwh : 0,
-            label: d.slice(8) + '/' + d.slice(5, 7),
+            label: shortDate(d),
             full: fmtDateLong(d),
             extra: e ? 'pic ' + fmtPower(e.peak_w) : 'pas de mesure',
+            start: d,
           });
         }
-        unit = 'jours';
         headers = ['Date', 'Énergie (kWh)', 'Pic (W)'];
         rows = days.slice().reverse().map((d) => [d.date, nf2.format(d.energy_kwh), nf0.format(d.peak_w)]);
       }
       const total = bars.reduce((a, b) => a + b.value, 0);
-      $('#hist-title').textContent = 'Énergie produite par ' + (state.range > 90 ? 'mois' : 'jour');
       $('#hist-sub').textContent = `Total sur la période : ${nf0.format(total)} kWh`;
-      drawBars(box, bars, unit);
+      drawBars(box, bars, monthly ? 'mois' : 'jours', (bar) => openBar(bar, monthly));
       fillTable($('#table-hist'), headers, rows);
     } catch (err) {
       if (seq === histSeq) showNotice('⚠ ' + err.message);
@@ -413,6 +484,46 @@
       if (seq === histSeq) box.classList.remove('loading');
     }
   }
+
+  /* ---------- zoom et retour ---------- */
+
+  const snapshot = () => ({ ...state });
+
+  function render() {
+    document.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.range) === state.range)));
+    setView(state.view);
+  }
+
+  // Chaque zoom ajoute une entrée dans l'historique du navigateur : le geste « retour » remonte d'un niveau.
+  function openBar(bar, monthly) {
+    history.replaceState(snapshot(), '');
+    if (monthly) {
+      state.month = monthOf(bar.start);
+    } else {
+      state.date = bar.start < todayStr() ? bar.start : null;
+      state.fromHistory = true;
+      state.view = 'day';
+    }
+    state.depth += 1;
+    history.pushState(snapshot(), '');
+    render();
+  }
+
+  function goBack() {
+    const top = history.state;
+    if (top && top.depth > 0 && top.view === state.view && (top.view === 'day' ? top.fromHistory : top.month)) {
+      history.back();
+      return;
+    }
+    if (state.view === 'day') { state.view = 'history'; state.fromHistory = false; } else { state.month = null; }
+    render();
+  }
+
+  window.addEventListener('popstate', (e) => {
+    if (!e.state) return;
+    Object.assign(state, e.state);
+    render();
+  });
 
   /* ---------- interactions ---------- */
 
@@ -425,8 +536,16 @@
     }
     (v === 'day' ? loadDay : loadHistory)();
   }
-  $('#tab-day').addEventListener('click', () => setView('day'));
-  $('#tab-history').addEventListener('click', () => setView('history'));
+  const selectTab = (v) => { state.fromHistory = false; setView(v); };
+  $('#tab-day').addEventListener('click', () => selectTab('day'));
+  $('#tab-history').addEventListener('click', () => selectTab('history'));
+
+  $('#day-back').addEventListener('click', goBack);
+  $('#hist-back').addEventListener('click', goBack);
+  const moveHistory = (q) => { state.end = q.end; state.month = q.month; loadHistory(); };
+  $('#hist-prev').addEventListener('click', () => moveHistory(shifted(state, -1)));
+  $('#hist-next').addEventListener('click', () => moveHistory(shifted(state, 1)));
+  $('#hist-now').addEventListener('click', () => moveHistory(state.month ? { ...state, month: monthOf(todayStr()) } : { ...state, end: null }));
 
   $('#day-prev').addEventListener('click', () => { state.date = addDays(state.date || todayStr(), -1); loadDay(); });
   $('#day-next').addEventListener('click', () => {
@@ -444,9 +563,8 @@
 
   document.querySelectorAll('[data-range]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.range = Number(btn.dataset.range);
-      document.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-      loadHistory();
+      Object.assign(state, { range: Number(btn.dataset.range), end: null, month: null });
+      render();
     });
   });
 
